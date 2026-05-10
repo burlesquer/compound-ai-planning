@@ -164,6 +164,105 @@
 
 ---
 
+## Retriever 에이전트 위임 패턴 (B 부분 적용)
+
+Retriever 는 *외부 정보* 를 가져오므로 결과 사이즈가 거대 (firecrawl/exa 결과 = MB 단위). 메인 세션에서 직접 호출 시 컨텍스트 폭발. **격리 sub-agent 안에서 retrieval → 1차 처리 → 요약+출처만 메인으로 반환** 이 표준.
+
+### 카테고리별 에이전트 매핑
+
+| Retrieval 카테고리 | 에이전트 | 사용 step |
+|----------------|---------|---------|
+| **외부 웹 / 시장 / 통계** | `/agents general-purpose` (deep-research/exa-search 스킬 위임) | 1.1, 1.2 |
+| **법규 / 규제 조사** | `/agents general-purpose` + `everything-claude-code:security-reviewer` (E 컴포넌트와 겹침) | 1.4, 3.7 |
+| **라이브러리 / API 문서** | `/agents everything-claude-code:docs-lookup` (Context7 MCP 활용) | 3.3, 3.9, 4.1, 4.3, 4.7, 4.8, 4.10, 4.11, 4.12, 4.13 |
+| **인터뷰 트랜스크립트** | `/agents everything-claude-code:conversation-analyzer` | 2.1 |
+
+### Retriever Agent 위임 표준 프롬프트
+
+#### Pattern A1: 시장 / 통계 1차 출처 수집 (Phase 1)
+
+```
+Subagent: general-purpose
+Description: "<주제> 1차 출처 수집"
+Prompt:
+  본 프로젝트의 RETRIEVER.md §1차 출처 도메인 화이트리스트 적용:
+  - 국제 통계: unstats.un.org, oecd.org, worldbank.org, imf.org, weforum.org
+  - 국가 통계: kostat.go.kr, bls.gov, census.gov, ec.europa.eu/eurostat
+  - 시장 조사: gartner.com, forrester.com, idc.com, statista.com
+  - 학술: scholar.google.com, arxiv.org
+  - 기업 IR: dart.fss.or.kr (한국)
+  - 표준: w3.org, iso.org, ietf.org
+
+  [요청]
+  1. <주제> 관련 1차 출처 ≥5건 수집
+  2. 각 출처: 저자/기관, 연도, 제목, URL, 핵심 인용 (1-3 문장)
+  3. 인용 형식: 본 프로젝트 §1차 출처 인용 룰 준수
+  4. 직접 페이지 방문해서 *수치 검증* (AI 생성 통계 금지)
+
+  [반환 형식 — 300줄 이내]
+  ## Citations
+  | # | 출처 | 연도 | 제목 | URL | 접근 일자 | 핵심 인용 |
+  ## 검증 메모 (수치 출처 정합성)
+  ## 추가 조사 필요 영역
+```
+
+#### Pattern A2: 라이브러리 / 표준 docs 회수
+
+```
+Subagent: everything-claude-code:docs-lookup
+Description: "<라이브러리/표준> docs 조회"
+Prompt:
+  Context7 MCP 사용. 본 프로젝트는 ECC 2.0.0-rc.1.
+
+  [요청]
+  - <라이브러리명/표준명> 의 최신 docs 에서 다음 항목 조회:
+    1. <항목 1>
+    2. <항목 2>
+    3. <항목 3>
+
+  [반환 형식 — 200줄 이내]
+  ## 라이브러리 / 표준 ID
+  ## 항목별 답변 + 코드 예시
+  ## 버전 (조회 시점)
+```
+
+#### Pattern A3: 인터뷰 트랜스크립트 분석 (Phase 2.1)
+
+```
+Subagent: everything-claude-code:conversation-analyzer
+Description: "인터뷰 N건 인사이트 추출"
+Prompt:
+  본 프로젝트는 페르소나 인터뷰 단계 (Phase 2.1).
+  RETRIEVER.md §Pattern R3 적용.
+
+  [입력]
+  - 인터뷰 트랜스크립트 N건 (Notion url 또는 본문 첨부)
+  - 동의서 확인됨
+
+  [요청]
+  1. 친화도 분석 (affinity diagram) → 클러스터 ≥5
+  2. 각 클러스터의 대표 인용 ≥3건
+  3. 페르소나 / Pain / JTBD 추출
+  4. P2-V3 검증 (클러스터 ≥5, 각 클러스터 인용 ≥3) 자동 통과 확인
+
+  [반환 형식]
+  ## 클러스터 (각 5+ 인용)
+  ## 페르소나 후보
+  ## JTBD 후보
+  ## P2-V3 자동 검증 결과
+```
+
+### 격리의 핵심 효과
+
+| 메인 세션 부담 | 격리 미적용 (스킬 직접) | 격리 적용 (sub-agent) |
+|------------|--------------------|------------------|
+| 컨텍스트 사용 | firecrawl 결과 ~50KB × N 페이지 = 거대 | 요약 + 5개 출처 인용 = ~3KB |
+| 노이즈 | 검색 시도 thinking + 부적절 결과 | 1차 처리 후 *적합 결과만* |
+| 병렬 가능? | ❌ Sequential | ✅ Pattern A1 + A2 + A3 동시 spawn |
+| 재실행 비용 | 비쌈 (메인 컨텍스트 재구성) | 저렴 (sub-agent 만 재실행) |
+
+---
+
 ## Retriever ↔ 다른 컴포넌트 흐름
 
 ```

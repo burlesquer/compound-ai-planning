@@ -10,14 +10,19 @@
 
 각 step 의 실행 매뉴얼은 Compound AI Systems 의 6 컴포넌트로 분리.
 
-| 컴포넌트 | 파일 | 다루는 것 |
-|---------|------|---------|
-| **Planner** | [PLANNER.md](PLANNER.md) | 무엇을·왜·어떤 순서 + 핵심 원칙 18개 |
-| **Retriever** | [RETRIEVER.md](RETRIEVER.md) | 외부 정보 가져오기 + 1차 출처 표준 |
-| **Generator** | [GENERATOR.md](GENERATOR.md) | 산출물 H2 템플릿 + 사람 역할 매핑 |
-| **Tool** | [TOOL.md](TOOL.md) | MCP + Figma 스킬 호출 (Notion/Linear/Figma) |
-| **Evaluator** | [EVALUATOR.md](EVALUATOR.md) | 검증 포인트 75개 + 게이트 G1~G4 + 안티패턴 |
-| **Memory** | [MEMORY.md](MEMORY.md) | Notion DB 스키마 + 사전 셋업 + 세션 관리 |
+| 컴포넌트 | 파일 | 다루는 것 | 에이전트 격리 |
+|---------|------|---------|------------|
+| **Planner** | [PLANNER.md](PLANNER.md) | 무엇을·왜·어떤 순서 + 핵심 원칙 18개 | ✅ `/agents everything-claude-code:planner` |
+| **Retriever** | [RETRIEVER.md](RETRIEVER.md) | 외부 정보 가져오기 + 1차 출처 표준 | ✅ `/agents general-purpose` (웹·시장 리서치) + `everything-claude-code:docs-lookup` (라이브러리 docs) + `everything-claude-code:conversation-analyzer` (인터뷰) |
+| **Generator** | [GENERATOR.md](GENERATOR.md) | 산출물 H2 템플릿 + 사람 역할 매핑 | ❌ 사람 (의도적) — ECC 스킬은 메인 세션 보조 |
+| **Tool** | [TOOL.md](TOOL.md) | MCP + Figma 스킬 호출 (Notion/Linear/Figma) | ❌ 인프라 (의도적) — MCP 직접 호출 |
+| **Evaluator** | [EVALUATOR.md](EVALUATOR.md) | 검증 포인트 75개 + 게이트 G1~G4 + 안티패턴 | ✅ `/agents everything-claude-code:{architect,code-reviewer,security-reviewer,a11y-architect,planner}` (다관점 병렬) |
+| **Memory** | [MEMORY.md](MEMORY.md) | Notion DB 스키마 + 사전 셋업 + 세션 관리 | ❌ 인프라 (의도적) — Notion DB query |
+
+**에이전트 격리 정책 (B 부분 적용):**
+- ✅ **격리** = sub-agent spawn → 격리 컨텍스트에서 thinking → 결과만 메인으로 반환 (메인 컨텍스트 절약 + 병렬화 가능)
+- ❌ **비-격리** = Generator 는 *사람 책임* / Tool·Memory 는 *인프라 레이어*. 이 셋은 격리 의도적 회피.
+- 진짜 Compound AI 의 P/R/E 3개만 sub-agent 화. G/T/M 은 의도적 단일 세션 유지.
 
 본 ROADMAP 은 *전략 인덱스* (도구 중립, 도메인 중립). 6 컴포넌트 파일은 *본 프로젝트 도구 종속* (ECC + Notion + Linear + Figma). 다른 도메인/도구 스택 재사용 시 ROADMAP 그대로, 컴포넌트 파일은 갈아끼움.
 

@@ -50,18 +50,84 @@
 
 ---
 
-## 매 step 공통 진입 (Planner 시퀀스)
+## 매 step 공통 진입 (Compound AI 패턴)
 
-매 step 시작 시 *반드시* 다음 6단계 수행. 누락 시 안티패턴 발생 (AP-3 / AP-6).
+매 step 시작 시 *반드시* 다음 흐름 수행. 누락 시 안티패턴 발생 (AP-3 / AP-6).
+
+### Compound 진입 흐름 (P → R → G → T → E → M)
 
 ```
-1. /everything-claude-code:resume-session       ← 세션 메모리 복원
-2. /everything-claude-code:plan                 ← step 작업 분해 (필수, AP-6 회피)
-3. [MEMORY.md] §step 입력 매트릭스 참조         ← 이전 step 산출물 확인 (AP-3 회피)
-4. step 특화 ECC 스킬 호출 (본 문서 §step 시퀀스)
-5. [TOOL.md] §step 별 MCP 호출 표 의무 실행     ← 영속화 (AP-5 회피)
-6. /everything-claude-code:checkpoint            ← step 완료 marker
+[메인 세션]
+1. /everything-claude-code:resume-session          ← 세션 메모리 복원
+2. [MEMORY.md] §step 입력 매트릭스 참조             ← 이전 step 산출물 식별 (AP-3)
+
+[Planner Agent — 격리 sub-agent]                    P 컴포넌트
+3. /agents everything-claude-code:planner
+   prompt: "Step <X.Y> 작업 분해.
+            본 PLANNER.md §<X.Y> step 시퀀스: <스킬 사슬>.
+            본 step 산출물: GENERATOR.md §G.<X.Y> H2 템플릿.
+            본 step 검증 포인트: EVALUATOR.md §P<X>-V<N>.
+            반환: (a) 호출 순서 (b) 각 호출의 입력/출력 (c) 사용자 사인오프 시점."
+   → 결과: step 분해 (격리 컨텍스트 → 메인으로 요약만 반환)
+
+[Retriever Agent — 격리 sub-agent, 외부 정보 필요 시만]   R 컴포넌트
+4. RETRIEVER.md §step Retrieval 호출 표 참조 → 필요 시 sub-agent spawn
+
+[메인 세션]                                          G + T + M 컴포넌트
+5. Generator: 사용자가 H2 템플릿에 본문 작성 (사람 + ECC 보조 스킬)
+6. Tool: TOOL.md §step 별 MCP 호출 (Notion/Linear/Figma 영속화) (AP-5)
+7. Memory: Notion DB row 생성 + STATE.md 갱신
+
+[Evaluator Agent(s) — 격리 sub-agent, 병렬]          E 컴포넌트
+8. EVALUATOR.md §게이트 다관점 리뷰 (해당 시)
+
+[메인 세션]
+9. /everything-claude-code:checkpoint                ← step 완료 marker
 ```
+
+### Planner Agent 위임 표준 프롬프트
+
+**역할:** 메인 세션의 *컨텍스트 부풀음 회피*. Planner thinking (작업 분해 / 의존성 분석 / 시퀀스 결정) 은 sub-agent 안에서 소진, 메인엔 결과 (시퀀스 + 마일스톤) 만.
+
+**프롬프트 템플릿:**
+```
+Subagent: everything-claude-code:planner
+Description: "Step <X.Y> <작업명> 분해"
+Prompt:
+  본 프로젝트는 엔터프라이즈 웹/앱 기획 (35 step, 4 phase, 4 gate).
+  현재 step: <X.Y> <작업명>.
+
+  [컨텍스트]
+  - 본 step 의 ROADMAP 산출물: <ROADMAP.md §X.Y 의 산출물 컬럼>
+  - 본 step 의 시퀀스 가이드: PLANNER.md §<X.Y> 의 스킬 사슬 = <복사>
+  - 본 step 의 입력 메모리: MEMORY.md §step 입력 매트릭스 = <복사>
+  - 본 step 의 출력 H2: GENERATOR.md §G.<X.Y> = <복사>
+  - 본 step 의 검증 포인트: EVALUATOR.md §P<X>-V<N> = <복사>
+  - 본 step 의 MCP 호출: TOOL.md §<X.Y> = <복사>
+
+  [요청]
+  1. 작업을 sub-task 5-8개로 분해
+  2. 각 sub-task 의 입력/출력/도구 명시
+  3. 사용자 사인오프 필요 시점 표시
+  4. 예상 소요 시간 + 위험 요소
+
+  [반환 형식 — 200줄 이내]
+  ## Sub-tasks
+  | # | 제목 | 입력 | 출력 | 도구 | 사인오프? |
+  ## 위험 요소
+  ## 다음 진입 step
+```
+
+### 왜 Planner 만 *agent*, 다른 컴포넌트는 *skill* 인가?
+
+| 컴포넌트 | 격리 필요? | 이유 |
+|---------|--------|------|
+| **Planner** | ✅ 필수 | 작업 분해 thinking 은 비싸고 메인 컨텍스트 부풀림 — 격리 후 *결과 요약만* 반환이 효율 |
+| **Retriever** | ✅ 필수 | 외부 자료 (firecrawl/exa) 결과는 거대 — 격리 안에서 1차 처리 후 *요약+출처만* 반환 |
+| **Generator** | ❌ 의도적 비격리 | 사용자 본인이 작성. 메인 세션이어야 사용자가 직접 편집 가능 |
+| **Tool** | ❌ 인프라 | MCP 호출 자체. 에이전트가 아닌 *수단* |
+| **Evaluator** | ✅ 필수 | 다관점 리뷰는 본질적으로 *다중 에이전트 병렬* — `multi-plan` / `council` 사용 |
+| **Memory** | ❌ 인프라 | Notion DB / Linear / Figma. 에이전트가 아닌 *저장소* |
 
 ---
 
